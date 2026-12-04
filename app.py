@@ -110,11 +110,13 @@ def init():
          "Preferences": "Choir music, family stories, plants.",
          "Care notes": "Offer reassurance; avoid rushing; check mobility support plan."},
     ]
+    t0 = now()
+    f = lambda d: (t0 + timedelta(minutes=d)).strftime("%H:%M")
     S.meds = [
-        {"id": 1, "Resident": "Meera Sharma", "Medication": "Example medication A", "Time": "08:00", "Dose": "1 tablet", "Status": "Pending", "By": "", "At": None},
-        {"id": 2, "Resident": "Meera Sharma", "Medication": "Example medication B", "Time": "20:00", "Dose": "1 tablet", "Status": "Given", "By": "demo", "At": None},
-        {"id": 3, "Resident": "Arun Menon", "Medication": "Example medication C", "Time": "09:00", "Dose": "As prescribed", "Status": "Pending", "By": "", "At": None},
-        {"id": 4, "Resident": "Joseph D'Souza", "Medication": "Example medication D", "Time": "18:00", "Dose": "As prescribed", "Status": "Pending", "By": "", "At": None},
+        {"id": 1, "Resident": "Meera Sharma", "Medication": "Example medication A", "Time": f(-5), "Dose": "1 tablet", "Status": "Pending", "By": "", "At": None, "Disp": "Dispensed", "DispAt": t0 - timedelta(minutes=4)},
+        {"id": 2, "Resident": "Meera Sharma", "Medication": "Example medication B", "Time": f(-240), "Dose": "1 tablet", "Status": "Given", "By": "demo", "At": None, "Disp": "Dispensed", "DispAt": t0 - timedelta(minutes=238)},
+        {"id": 3, "Resident": "Arun Menon", "Medication": "Example medication C", "Time": f(-40), "Dose": "As prescribed", "Status": "Pending", "By": "", "At": None, "Disp": "Not dispensed", "DispAt": None},
+        {"id": 4, "Resident": "Joseph D'Souza", "Medication": "Example medication D", "Time": f(90), "Dose": "As prescribed", "Status": "Pending", "By": "", "At": None, "Disp": "Loaded", "DispAt": None},
     ]
     n = now()
     S.alerts = [
@@ -220,7 +222,7 @@ def alert_actions(a, ctx):
 def med_card(m):
     done = m["Status"] != "Pending"
     return card(f'💊 {esc(m["Medication"])} <span class="chip">{esc(m["Status"])}</span>',
-                [f'{esc(m["Resident"])}, due {m["Time"]}', f'Dose: {esc(m["Dose"])}'] +
+                [f'{esc(m["Resident"])}, due {m["Time"]}', f'Dose: {esc(m["Dose"])}', disp_line(m)] +
                 ([f'Logged by {esc(m["By"] or "Unsigned")}'] if done else []), "ok" if m["Status"] == "Given" else "r" if m["Status"] == "Self-reported" else "n")
 
 
@@ -235,6 +237,66 @@ def active_alerts():
 
 
 # ----------------------------- Sidebar -----------------------------
+DISP = {"Loaded": ("⚪", "Loaded, not yet due"), "Dispensed": ("🟢", "Dispensed"),
+        "Not dispensed": ("🔴", "NOT dispensed"), "Fault": ("🔴", "Dispenser fault")}
+
+
+def disp_line(m):
+    ic, txt = DISP.get(m.get("Disp", "Loaded"), DISP["Loaded"])
+    at = f" at {m['DispAt']:%H:%M}" if m.get("DispAt") else ""
+    return f"Dispenser: {ic} {txt}{at}"
+
+
+def alarm_state(m):
+    """Done, Self-reported, Upcoming, Due now or Overdue (due time is today)."""
+    if m["Status"] == "Self-reported":
+        return "Self-reported"
+    if m["Status"] != "Pending":
+        return "Done"
+    hh, mm = map(int, m["Time"].split(":"))
+    late = (now() - now().replace(hour=hh, minute=mm, second=0, microsecond=0)).total_seconds() / 60
+    return "Upcoming" if late < -10 else "Due now" if late <= 15 else "Overdue"
+
+
+def check_med_alarms():
+    """Raise one staff alert per overdue dose or dispenser fault."""
+    for m in S.meds:
+        if alarm_state(m) == "Overdue" and not m.get("alerted"):
+            m["alerted"] = True
+            add_alert(m["Resident"], "Medication overdue", "Medication", "Attention" if m.get("Disp") != "Dispensed" else "Review",
+                      f"{m['Medication']} was due at {m['Time']} and is not logged. {disp_line(m)}.")
+        if m.get("Disp") == "Fault" and not m.get("fault_alerted"):
+            m["fault_alerted"] = True
+            add_alert(m["Resident"], "Dispenser fault", "Dispenser", "Attention", f"Dispenser reported a fault for {m['Medication']} due {m['Time']}.")
+
+
+def snooze(mid):
+    for m in S.meds:
+        if m["id"] == mid:
+            m["Snooze"] = now() + timedelta(minutes=10)
+
+
+def dispenser_event(mid, event):
+    for m in S.meds:
+        if m["id"] == mid:
+            m["Disp"], m["DispAt"] = event, (now() if event == "Dispensed" else None)
+            S.events.append({"Time": now(), "Zone": "Dispenser", "Device": "Medication dispenser", "Event": f"{m['Medication']}: {event}"})
+    st.toast(f"Dispenser event recorded: {event}.", icon="💊")
+
+
+@st.cache_data
+def beep():
+    import io, math, struct, wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+        tone = b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 880 * i / 8000))) for i in range(2000))
+        w.writeframes((tone + b"\x00\x00" * 2000) * 3)
+    return buf.getvalue()
+
+
+check_med_alarms()
+
 STAFF = ["Overview", "Quick log", "Residents", "Medication", "Alerts", "Devices & reports", "About & architecture"]
 S.setdefault("view", "Resident view")
 S.setdefault("page", STAFF[0])
@@ -274,6 +336,21 @@ def resident_portal():
     c2.button("I need help", type="primary", use_container_width=True, on_click=ask_help, args=(me,))
     if S.get("help_sent") and (now() - S.help_sent).seconds < 900:
         st.success(f"Your care team was told at {S.help_sent:%H:%M}. Someone will come to you.")
+    due = [m for m in S.meds if m["Resident"] == me and alarm_state(m) in ("Due now", "Overdue") and now() >= m.get("Snooze", now() - timedelta(1))]
+    for m in due:
+        ok = m.get("Disp") == "Dispensed"
+        msg = "Your dispenser has released this dose. Please take it now." if ok else \
+            "Your dispenser has not released this dose yet. Please press I need help, or wait for a staff member."
+        st.markdown(card(f'⏰ Time for your medicine: {esc(m["Medication"])}', [f'Due at {m["Time"]}', esc(msg), disp_line(m)], "a"), unsafe_allow_html=True)
+        k1, k2 = st.columns(2)
+        if ok:
+            k1.button("I have taken this", key=f"banner{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Self-reported"))
+        k2.button("Remind me in 10 minutes", key=f"snz{m['id']}", on_click=snooze, args=(m["id"],))
+    if due and S.get("alarm_sound", True):
+        try:
+            st.audio(beep(), format="audio/wav", autoplay=True)
+        except TypeError:
+            st.audio(beep(), format="audio/wav")
     t1, t2, t3 = st.tabs(["My day", "My activity", "My medicine"])
     with t1:
         st.markdown(f'<div class="big2"><b>Your day</b><br>{esc(r["Routine"])}</div><br>'
@@ -304,7 +381,9 @@ def resident_portal():
             st.info("No medicine scheduled.")
         for m in sorted(mine, key=lambda x: x["Time"]):
             st.markdown(med_card(m), unsafe_allow_html=True)
-            if m["Status"] == "Pending":
+            if m["Status"] == "Pending" and m.get("Disp") != "Dispensed":
+                st.caption("Wait for your dispenser to release this dose.")
+            elif m["Status"] == "Pending":
                 st.button("I have taken this", key=f"self{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Self-reported"))
             elif m["Status"] == "Self-reported":
                 st.caption("Thank you. A staff member will confirm.")
@@ -324,6 +403,7 @@ with st.sidebar:
     with st.expander("Display and accessibility"):
         st.select_slider("Text size", list(SIZES), key="text_size")
         st.toggle("High contrast", key="high_contrast")
+        st.toggle("Alarm sound (resident view)", key="alarm_sound", value=True)
         st.caption("Browser zoom (Ctrl/Cmd and +) also works.")
     st.caption("Fictional demo data. Times in India Standard Time.")
 
@@ -340,6 +420,12 @@ elif page == STAFF[0]:
     head(f"{'Good morning' if h < 12 else 'Good afternoon' if h < 17 else 'Good evening'}, {S.staff.strip() or 'team'}",
          now().strftime("%A, %d %B %Y"))
     pend = [m for m in S.meds if m["Status"] in TODO]
+    alarms = [m for m in S.meds if alarm_state(m) in ("Due now", "Overdue")]
+    if alarms:
+        st.subheader("Medication alarms")
+        for m in alarms:
+            st.markdown(card(f'⏰ {alarm_state(m)}: {esc(m["Medication"])} for {esc(m["Resident"])}',
+                             [f'Due {m["Time"]}', disp_line(m)], "e" if alarm_state(m) == "Overdue" else "a"), unsafe_allow_html=True)
     tiles = [("Alerts to acknowledge", sum(a["Status"] == "Open" for a in S.alerts)),
              ("Medication to give or verify", len(pend)),
              ("Residents to review", sum(r["Status"] != "Stable" for r in S.residents)),
@@ -546,7 +632,7 @@ elif page == STAFF[3]:
                 if med.strip():
                     S.next_id += 1
                     S.meds.append({"id": S.next_id, "Resident": who, "Medication": med.strip(), "Time": tm.strftime("%H:%M"),
-                                   "Dose": dose or "Not entered", "Status": "Pending", "By": "", "At": None})
+                                   "Dose": dose or "Not entered", "Status": "Pending", "By": "", "At": None, "Disp": "Loaded", "DispAt": None})
                     st.success("Added.")
                 else:
                     st.error("Please enter a medication label.")
@@ -571,7 +657,7 @@ elif page == STAFF[4]:
 # ----------------------------- Devices and reports -----------------------------
 elif page == STAFF[5]:
     head("Devices and reports", "Device status, recent sensor events and simple summaries.")
-    t1, t2, t3 = st.tabs(["Devices", "Event log", "Reports"])
+    t1, t2, t3, t4 = st.tabs(["Devices", "Event log", "Reports", "Dispenser"])
     with t1:
         d = pd.DataFrame(S.devices)
         d["Status"] = d["Online"].map({True: "🟢 Online", False: "🔴 Offline"})
@@ -607,6 +693,18 @@ elif page == STAFF[5]:
         log = pd.DataFrame(S.alerts).drop(columns="id")
         st.dataframe(log, hide_index=True, use_container_width=True)
         st.download_button("Download alert log (CSV)", log.to_csv(index=False).encode("utf-8"), "carelink_demo_alerts.csv", "text/csv")
+
+    with t4:
+        st.caption("Shows what the automatic medication dispenser reported for each dose. In a real deployment the dispenser sends these events to the backend; here you can simulate them.")
+        rows = [{"Resident": m["Resident"], "Medication": m["Medication"], "Due": m["Time"], "Alarm": alarm_state(m),
+                 "Dispenser": disp_line(m).replace("Dispenser: ", ""), "Taken or given": m["Status"]} for m in sorted(S.meds, key=lambda x: x["Time"])]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        with st.form("dispsim"):
+            pick = st.selectbox("Dose", [m["id"] for m in S.meds], format_func=lambda i: next(f"{m['Resident']}: {m['Medication']} at {m['Time']}" for m in S.meds if m["id"] == i))
+            ev = st.radio("Simulate dispenser event", ["Dispensed", "Not dispensed", "Fault", "Loaded"], horizontal=True)
+            if st.form_submit_button("Send event", type="primary"):
+                dispenser_event(pick, ev)
+                st.rerun()
 
 # ----------------------------- About -----------------------------
 else:
