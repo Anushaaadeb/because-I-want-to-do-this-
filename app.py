@@ -35,34 +35,35 @@ def ago(t):
 SIZES = {"Standard": 18, "Large": 21, "Extra large": 24}
 size = SIZES[S.get("text_size", "Standard")]
 hc = S.get("high_contrast", False)
-pal = dict(ink="#000", bg="#fff", card="#fff", line="#000", brand="#00424A", sub="#000", bw="3px") if hc else \
-    dict(ink="#14232B", bg="#F4F7F8", card="#fff", line="#B9C6CC", brand="#0B6B6B", sub="#3F5058", bw="2px")
+pal = dict(ink="#fff", bg="#000", card="#000", line="#fff", brand="#005A63", accent="#7FF0FF", sub="#fff", bw="3px") if hc else \
+    dict(ink="#E8EFF2", bg="#0F171B", card="#172329", line="#3A4D56", brand="#12746F", accent="#5CD6CC", sub="#B7C6CD", bw="2px")
 
 CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap');
-:root{--ink:INK;--bg:BG;--card:CARD;--line:LINE;--brand:BRAND;--sub:SUB;--bw:BW}
+:root{--ink:INK;--bg:BG;--card:CARD;--line:LINE;--brand:BRAND;--sub:SUB;--accent:ACCENT;color-scheme:dark;--bw:BW}
 .stApp{background:var(--bg);color:var(--ink);font-family:'Atkinson Hyperlegible',Verdana,sans-serif}
 .stApp p,.stApp li,.stApp label,.stApp input,.stApp textarea,.stApp [data-baseweb="select"] div,
 .stApp button p,.stApp [data-testid="stWidgetLabel"] p,.stApp td,.stApp th{font-size:FSpx !important;line-height:1.5}
+.stApp p,.stApp li,.stApp label,.stApp td,.stApp th{color:var(--ink)}
 .stApp h1,.stApp h2,.stApp h3,.stApp h4{color:var(--ink);font-family:'Atkinson Hyperlegible',Verdana,sans-serif}
 .block-container{padding-top:1.2rem;max-width:1200px}
 section[data-testid="stSidebar"]{background:var(--card);border-right:var(--bw) solid var(--line)}
-*:focus-visible{outline:4px solid #1B4FD8 !important;outline-offset:2px}
+*:focus-visible{outline:4px solid #FFD84D !important;outline-offset:2px}
 .stButton>button,.stFormSubmitButton>button,.stDownloadButton>button{min-height:3.2rem;border-radius:12px;
-  border:var(--bw) solid var(--brand);font-weight:700;color:var(--brand);background:var(--card)}
+  border:var(--bw) solid var(--accent);font-weight:700;color:var(--accent);background:var(--card)}
 button[kind="primary"],button[data-testid="stBaseButton-primary"],button[data-testid="stBaseButton-primaryFormSubmit"]{
   background:var(--brand) !important;color:#fff !important}
 button[kind="primary"] p,button[data-testid="stBaseButton-primary"] p,button[data-testid="stBaseButton-primaryFormSubmit"] p{color:#fff !important}
-input,textarea,[data-baseweb="select"]>div{border:var(--bw) solid var(--line) !important;min-height:3rem;border-radius:10px !important}
+input,textarea,[data-baseweb="select"]>div{border:var(--bw) solid var(--line) !important;min-height:3rem;border-radius:10px !important;background:var(--card) !important;color:var(--ink) !important}
 div[role="radiogroup"] label{padding:.35rem .6rem}
 .card{background:var(--card);border:var(--bw) solid var(--line);border-radius:14px;padding:.8rem 1.1rem;margin:.5rem 0 .3rem}
-.card.e{border-left:12px solid #B3141F;background:#FDECEE}.card.a{border-left:12px solid #A85A00;background:#FFF3E0}
-.card.r{border-left:12px solid #B38F00;background:#FFF9DB}.card.n{border-left:12px solid #2F5F9E;background:#EAF1FB}
-.card.ok{border-left:12px solid #1E7B3A}
-.card,.card *{color:#14232B !important}
+.card.e{border-left:12px solid #FF6B74;background:#3A1519}.card.a{border-left:12px solid #FFA94D;background:#3A2610}
+.card.r{border-left:12px solid #F2D24B;background:#38300C}.card.n{border-left:12px solid #6FA8F0;background:#13283F}
+.card.ok{border-left:12px solid #4CC26E}
+.card,.card *{color:#F1F5F7 !important}
 .sub{color:var(--sub);opacity:.95}
-.chip{display:inline-block;padding:0 .6rem;border-radius:999px;font-weight:700;border:2px solid #14232B;margin-left:.3rem}
+.chip{display:inline-block;padding:0 .6rem;border-radius:999px;font-weight:700;border:2px solid #F1F5F7;margin-left:.3rem}
 .tile{background:var(--card);border:var(--bw) solid var(--line);border-radius:14px;padding:.7rem 1rem}
 .tile .n{font-size:2.3em;font-weight:700;line-height:1.1}
 .notice{background:var(--card);border:var(--bw) dashed var(--line);border-radius:10px;padding:.5rem .9rem;margin-bottom:.6rem}
@@ -72,7 +73,7 @@ div[role="radiogroup"] label{padding:.35rem .6rem}
 </style>
 """
 for k, v in {"INK": pal["ink"], "BG": pal["bg"], "CARD": pal["card"], "LINE": pal["line"], "BRAND": pal["brand"],
-             "SUB": pal["sub"], "BW": pal["bw"], "FS": str(size)}.items():
+             "SUB": pal["sub"], "ACCENT": pal["accent"], "BW": pal["bw"], "FS": str(size)}.items():
     CSS = CSS.replace(k, v)
 st.markdown(CSS, unsafe_allow_html=True)
 
@@ -284,17 +285,6 @@ def dispenser_event(mid, event):
     st.toast(f"Dispenser event recorded: {event}.", icon="💊")
 
 
-@st.cache_data
-def beep():
-    import io, math, struct, wave
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
-        tone = b"".join(struct.pack("<h", int(9000 * math.sin(2 * math.pi * 880 * i / 8000))) for i in range(2000))
-        w.writeframes((tone + b"\x00\x00" * 2000) * 3)
-    return buf.getvalue()
-
-
 check_med_alarms()
 
 STAFF = ["Overview", "Quick log", "Residents", "Medication", "Alerts", "Devices & reports", "About & architecture"]
@@ -346,11 +336,6 @@ def resident_portal():
         if ok:
             k1.button("I have taken this", key=f"banner{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Self-reported"))
         k2.button("Remind me in 10 minutes", key=f"snz{m['id']}", on_click=snooze, args=(m["id"],))
-    if due and S.get("alarm_sound", True):
-        try:
-            st.audio(beep(), format="audio/wav", autoplay=True)
-        except TypeError:
-            st.audio(beep(), format="audio/wav")
     t1, t2, t3 = st.tabs(["My day", "My activity", "My medicine"])
     with t1:
         st.markdown(f'<div class="big2"><b>Your day</b><br>{esc(r["Routine"])}</div><br>'
@@ -403,7 +388,6 @@ with st.sidebar:
     with st.expander("Display and accessibility"):
         st.select_slider("Text size", list(SIZES), key="text_size")
         st.toggle("High contrast", key="high_contrast")
-        st.toggle("Alarm sound (resident view)", key="alarm_sound", value=True)
         st.caption("Browser zoom (Ctrl/Cmd and +) also works.")
     st.caption("Fictional demo data. Times in India Standard Time.")
 
