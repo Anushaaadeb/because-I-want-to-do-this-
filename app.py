@@ -1,4 +1,5 @@
 import html
+import random
 from datetime import datetime, date, time, timedelta
 
 import pandas as pd
@@ -65,6 +66,7 @@ div[role="radiogroup"] label{padding:.35rem .6rem}
 .tile{background:var(--card);border:var(--bw) solid var(--line);border-radius:14px;padding:.7rem 1rem}
 .tile .n{font-size:2.3em;font-weight:700;line-height:1.1}
 .notice{background:var(--card);border:var(--bw) dashed var(--line);border-radius:10px;padding:.5rem .9rem;margin-bottom:.6rem}
+.topbar{background:var(--brand);border-radius:14px;padding:.9rem 1.3rem;margin-bottom:.8rem}.topbar,.topbar *{color:#fff !important}.topbar b{font-size:1.4em;letter-spacing:.02em}
 .big{font-size:2.6rem;font-weight:700;line-height:1.2}.big2{font-size:1.7rem;line-height:1.5}
 @media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
 </style>
@@ -77,6 +79,7 @@ st.markdown(CSS, unsafe_allow_html=True)
 # ----------------------------- Demo data -----------------------------
 PRI = {"Emergency": ("🔴", "e"), "Attention": ("🟠", "a"), "Review": ("🟡", "r"), "Routine": ("🔵", "n")}
 PRI_ORDER = list(PRI)
+TODO = ("Pending", "Self-reported")
 
 
 def init():
@@ -144,7 +147,6 @@ def init():
 
 init()
 S.setdefault("staff", "")
-S.setdefault("page", "🏠 Today")
 S.setdefault("log_mode", "Vital reading")
 S.setdefault("q_pri", "Review")
 
@@ -188,7 +190,7 @@ def set_alert(aid, status):
 def set_med(mid, status):
     for m in S.meds:
         if m["id"] == mid:
-            m.update(Status=status, By=signer(), At=now() if status != "Pending" else None)
+            m.update(Status=status, By=(S.me if status == "Self-reported" else signer()), At=now() if status != "Pending" else None)
             if status in ("Declined", "Not available", "Escalated"):
                 add_alert(m["Resident"], f"Medication {status.lower()}", "Medication station",
                           "Attention" if status == "Escalated" else "Review",
@@ -219,7 +221,7 @@ def med_card(m):
     done = m["Status"] != "Pending"
     return card(f'💊 {esc(m["Medication"])} <span class="chip">{esc(m["Status"])}</span>',
                 [f'{esc(m["Resident"])}, due {m["Time"]}', f'Dose: {esc(m["Dose"])}'] +
-                ([f'Logged by {esc(m["By"] or "Unsigned")}'] if done else []), "ok" if m["Status"] == "Given" else "n")
+                ([f'Logged by {esc(m["By"] or "Unsigned")}'] if done else []), "ok" if m["Status"] == "Given" else "r" if m["Status"] == "Self-reported" else "n")
 
 
 def head(title, hint):
@@ -233,40 +235,122 @@ def active_alerts():
 
 
 # ----------------------------- Sidebar -----------------------------
-PAGES = ["🏠 Today", "➕ Quick log", "🧑 Residents", "💊 Medication", "🚨 Alerts",
-         "🖥️ Resident screen", "📡 Devices & reports", "🏗️ About & architecture"]
+STAFF = ["Overview", "Quick log", "Residents", "Medication", "Alerts", "Devices & reports", "About & architecture"]
+S.setdefault("view", "Resident view")
+S.setdefault("page", STAFF[0])
+S.setdefault("me", names()[0])
+
+
+def wearable(name):
+    """Simulated wearable data. Stable per resident; not from a real Fitbit."""
+    rnd = random.Random(name)
+    hr = [rnd.randint(60, 70) + (10 if 7 <= i <= 20 else -5) + rnd.randint(-4, 4) for i in range(24)]
+    steps = [0 if i < 7 or i > 21 else rnd.randint(120, 650) for i in range(24)]
+    return dict(hr=hr, steps=steps, week=[rnd.randint(2800, 5600) for _ in range(6)], sleep=round(rnd.uniform(6.1, 7.9), 1),
+                battery=rnd.randint(55, 95), active=rnd.randint(18, 42), spo2=rnd.randint(95, 98), sync=rnd.randint(1, 6))
+
+
+def ask_help(name):
+    r = res_by_name(name)
+    add_alert(name, "Resident asked for help", f"Room {r['Room']}", "Attention", "Help button pressed on the resident view (demo).")
+    S.help_sent = now()
+
+
+def mood(name, feeling, pri):
+    add_alert(name, f"Check-in: feeling {feeling}", f"Room {res_by_name(name)['Room']}", pri, f"{name} said they are feeling {feeling} (self check-in).")
+    st.toast("Thank you. Your care team can see this.", icon="💙")
+
+
+def tile(label, value, unit=""):
+    return f'<div class="tile"><div class="n">{value}<span style="font-size:.4em"> {unit}</span></div>{label}</div>'
+
+
+def resident_portal():
+    me = S.me
+    r, w, hr_now = res_by_name(me), wearable(me), now().hour
+    greet = "Good morning" if hr_now < 12 else "Good afternoon" if hr_now < 17 else "Good evening"
+    c1, c2 = st.columns([2, 1])
+    c1.markdown(f'<div class="big">{greet}, {esc(me.split()[0])}</div><div class="big2">{now():%A, %d %B %Y}</div>', unsafe_allow_html=True)
+    c2.button("I need help", type="primary", use_container_width=True, on_click=ask_help, args=(me,))
+    if S.get("help_sent") and (now() - S.help_sent).seconds < 900:
+        st.success(f"Your care team was told at {S.help_sent:%H:%M}. Someone will come to you.")
+    t1, t2, t3 = st.tabs(["My day", "My activity", "My medicine"])
+    with t1:
+        st.markdown(f'<div class="big2"><b>Your day</b><br>{esc(r["Routine"])}</div><br>'
+                    f'<div class="big2"><b>Things you enjoy</b><br>{esc(r["Preferences"])}</div>', unsafe_allow_html=True)
+        st.markdown('<div class="big2"><br><b>How are you feeling?</b></div>', unsafe_allow_html=True)
+        b1, b2, b3 = st.columns(3)
+        b1.button("😊 Good", use_container_width=True, on_click=mood, args=(me, "good", "Routine"))
+        b2.button("😐 Okay", use_container_width=True, on_click=mood, args=(me, "okay", "Routine"))
+        b3.button("😟 Not so good", use_container_width=True, on_click=mood, args=(me, "not so good", "Review"))
+    with t2:
+        today = sum(w["steps"][:hr_now + 1])
+        st.caption(f"Simulated wearable. Last synced {w['sync']} min ago. Battery {w['battery']}%. This is demo data, not a real Fitbit.")
+        cols = st.columns(4)
+        for col, (l, v, u) in zip(cols, [("Heart rate now", w["hr"][hr_now], "bpm"), ("Steps today", f"{today:,}", ""),
+                                         ("Sleep last night", w["sleep"], "hours"), ("Active minutes", w["active"], "min")]):
+            col.markdown(tile(l, v, u), unsafe_allow_html=True)
+        st.write("")
+        st.progress(min(1.0, today / 5000), text=f"{today:,} of 5,000 steps (daily goal)")
+        a, b = st.columns(2)
+        a.markdown("**Heart rate today**")
+        a.line_chart(pd.DataFrame({"bpm": w["hr"][:hr_now + 1]}, index=[f"{i:02d}:00" for i in range(hr_now + 1)]))
+        days = [(now().date() - timedelta(days=i)).strftime("%m-%d") for i in range(6, 0, -1)] + [now().strftime("%m-%d")]
+        b.markdown("**Steps this week**")
+        b.bar_chart(pd.DataFrame({"steps": w["week"] + [today]}, index=days))
+    with t3:
+        mine = [m for m in S.meds if m["Resident"] == me]
+        if not mine:
+            st.info("No medicine scheduled.")
+        for m in sorted(mine, key=lambda x: x["Time"]):
+            st.markdown(med_card(m), unsafe_allow_html=True)
+            if m["Status"] == "Pending":
+                st.button("I have taken this", key=f"self{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Self-reported"))
+            elif m["Status"] == "Self-reported":
+                st.caption("Thank you. A staff member will confirm.")
+
+
 with st.sidebar:
-    st.markdown("## 💙 CARELINK")
-    st.radio("Go to page", PAGES, key="page", label_visibility="collapsed")
-    st.text_input("Your name or initials", key="staff", placeholder="e.g. Nurse A",
-                  help="Signs the medication and alert entries you make.")
-    with st.expander("Display and accessibility", expanded=False):
+    st.markdown("## CARELINK")
+    st.caption("Assisted living platform")
+    st.radio("Choose a view", ["Resident view", "Staff console"], key="view",
+             help="Resident view is what a resident sees on their screen. Staff console is for alerts and care records.")
+    st.divider()
+    if S.view == "Staff console":
+        st.radio("Go to page", STAFF, key="page", label_visibility="collapsed")
+        st.text_input("Your name or initials", key="staff", placeholder="e.g. Nurse A", help="Signs the entries you make.")
+    else:
+        st.selectbox("Signed in as (demo)", names(), key="me")
+    with st.expander("Display and accessibility"):
         st.select_slider("Text size", list(SIZES), key="text_size")
         st.toggle("High contrast", key="high_contrast")
-        st.caption("Tip: browser zoom (Ctrl/Cmd and +) also works on every page.")
-    st.caption("Fictional demo data. Times shown in India Standard Time.")
+        st.caption("Browser zoom (Ctrl/Cmd and +) also works.")
+    st.caption("Fictional demo data. Times in India Standard Time.")
 
+st.markdown(f'<div class="topbar"><b>CARELINK</b><br>{"Resident view: your day, your health and your care team" if S.view == "Resident view" else "Staff console: alerts, residents, medication and devices"}</div>', unsafe_allow_html=True)
 st.markdown('<div class="notice"><b>Prototype only.</b> Fictional data. Not a medical device and not for real care or '
             'emergencies. Do not enter real patient information.</div>', unsafe_allow_html=True)
 page = S.page
 
 # ----------------------------- Today -----------------------------
-if page == PAGES[0]:
+if S.view == "Resident view":
+    resident_portal()
+elif page == STAFF[0]:
     h = now().hour
     head(f"{'Good morning' if h < 12 else 'Good afternoon' if h < 17 else 'Good evening'}, {S.staff.strip() or 'team'}",
          now().strftime("%A, %d %B %Y"))
-    pend = [m for m in S.meds if m["Status"] == "Pending"]
+    pend = [m for m in S.meds if m["Status"] in TODO]
     tiles = [("Alerts to acknowledge", sum(a["Status"] == "Open" for a in S.alerts)),
-             ("Medication still due", len(pend)),
+             ("Medication to give or verify", len(pend)),
              ("Residents to review", sum(r["Status"] != "Stable" for r in S.residents)),
              ("Devices offline", sum(not d["Online"] for d in S.devices))]
     for col, (l, n) in zip(st.columns(4), tiles):
         col.markdown(f'<div class="tile"><div class="n">{n}</div>{l}</div>', unsafe_allow_html=True)
     st.write("")
     q1, q2, q3 = st.columns(3)
-    q1.button("➕ Log a reading", use_container_width=True, on_click=go, args=(PAGES[1], "Vital reading"))
-    q2.button("📝 Add an observation", use_container_width=True, on_click=go, args=(PAGES[1], "Observation"))
-    q3.button("🚨 Report a safety event", use_container_width=True, on_click=go, args=(PAGES[1], "Safety event"))
+    q1.button("Log a reading", use_container_width=True, on_click=go, args=(STAFF[1], "Vital reading"))
+    q2.button("Add an observation", use_container_width=True, on_click=go, args=(STAFF[1], "Observation"))
+    q3.button("Report a safety event", use_container_width=True, on_click=go, args=(STAFF[1], "Safety event"))
     left, right = st.columns([1.2, 1])
     with left:
         st.subheader("Needs attention")
@@ -282,8 +366,8 @@ if page == PAGES[0]:
             st.success("All medication is logged.")
         for m in sorted(pend, key=lambda x: x["Time"]):
             st.markdown(med_card(m), unsafe_allow_html=True)
-            st.button("✅ Mark as given", key=f"tg{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Given"))
-        st.button("More medication options", on_click=go, args=(PAGES[3],))
+            st.button("Mark as given", key=f"tg{m['id']}", type="primary", on_click=set_med, args=(m["id"], "Given"))
+        st.button("More medication options", on_click=go, args=(STAFF[3],))
         st.subheader("Care tasks")
         for t in S.tasks:
             t["Done"] = st.checkbox(f"{t['Resident']}: {t['Task']} (due {t['Due']})", value=t["Done"], key=f"task{t['id']}")
@@ -299,7 +383,7 @@ if page == PAGES[0]:
                                   columns=["Name", "Role", "Shift", "Status"]), hide_index=True, use_container_width=True)
 
 # ----------------------------- Quick log -----------------------------
-elif page == PAGES[1]:
+elif page == STAFF[1]:
     head("Quick log", "Choose a resident, choose what you are recording, then save. Nothing is saved until you press the save button.")
     who = st.selectbox("1. Who is this for?", names(), format_func=label)
     r = res_by_name(who)
@@ -376,7 +460,7 @@ elif page == PAGES[1]:
                 st.success("Alert created. It now appears under Today and Alerts.")
 
 # ----------------------------- Residents -----------------------------
-elif page == PAGES[2]:
+elif page == STAFF[2]:
     head("Residents", "Choose a person to see their profile, routine and readings.")
     who = st.selectbox("Resident", names(), format_func=label)
     r = res_by_name(who)
@@ -396,7 +480,7 @@ elif page == PAGES[2]:
             st.dataframe(pd.DataFrame(v).assign(Time=lambda d: d["Time"].dt.strftime("%d %b, %H:%M")).drop(columns="Resident"), hide_index=True, use_container_width=True)
         else:
             st.info("No readings yet.")
-        st.button("➕ Log a reading", on_click=go, args=(PAGES[1], "Vital reading"), key="lr")
+        st.button("Log a reading", on_click=go, args=(STAFF[1], "Vital reading"), key="lr")
     with t4:
         with st.form(f"edit{r['ID']}"):
             e1, e2 = st.columns(2)
@@ -411,7 +495,7 @@ elif page == PAGES[2]:
                 else:
                     r.update(Room=room.strip(), Allergies=allergies, Routine=routine, Preferences=prefs, **{"Care notes": notes})
                     st.success("Profile updated.")
-    with st.expander("➕ Add a new demo resident"):
+    with st.expander("Add a new demo resident"):
         with st.form("new_res", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
             nn = c1.text_input("Full name *")
@@ -431,7 +515,7 @@ elif page == PAGES[2]:
                     st.error("Please fill in the fields marked with *.")
 
 # ----------------------------- Medication -----------------------------
-elif page == PAGES[3]:
+elif page == STAFF[3]:
     head("Medication", "One tap to log. Made a mistake? Use Undo.")
     if not S.staff.strip():
         st.info("Add your name or initials in the sidebar so entries are signed.")
@@ -439,19 +523,19 @@ elif page == PAGES[3]:
     show = f1.radio("Show", ["Still due", "Done", "All"], horizontal=True)
     rf = f2.selectbox("Resident", ["Everyone"] + names())
     items = [m for m in sorted(S.meds, key=lambda x: x["Time"])
-             if (rf == "Everyone" or m["Resident"] == rf) and (show == "All" or (show == "Still due") == (m["Status"] == "Pending"))]
+             if (rf == "Everyone" or m["Resident"] == rf) and (show == "All" or (show == "Still due") == (m["Status"] in TODO))]
     if not items:
         st.success("Nothing to show here.")
     for m in items:
         st.markdown(med_card(m), unsafe_allow_html=True)
-        if m["Status"] == "Pending":
+        if m["Status"] in TODO:
             b = st.columns(4)
             for col, (txt, stt) in zip(b, [("✅ Given", "Given"), ("❌ Declined", "Declined"), ("⏸ Not available", "Not available"), ("⚠ Escalate", "Escalated")]):
                 col.button(txt, key=f"m{stt}{m['id']}", type="primary" if stt == "Given" else "secondary", use_container_width=True,
                            on_click=set_med, args=(m["id"], stt))
         else:
             st.button("↩ Undo", key=f"u{m['id']}", on_click=set_med, args=(m["id"], "Pending"))
-    with st.expander("➕ Add a scheduled item"):
+    with st.expander("Add a scheduled item"):
         with st.form("addmed", clear_on_submit=True):
             who = st.selectbox("Resident", names(), format_func=label)
             med = st.text_input("Medication label *", placeholder="Use a fictional placeholder, e.g. Example medication E")
@@ -468,7 +552,7 @@ elif page == PAGES[3]:
                     st.error("Please enter a medication label.")
 
 # ----------------------------- Alerts -----------------------------
-elif page == PAGES[4]:
+elif page == STAFF[4]:
     head("Alerts", "Most urgent first. Acknowledge, then resolve when handled.")
     f1, f2 = st.columns(2)
     show = f1.radio("Show", ["Needs action", "Resolved", "All"], horizontal=True)
@@ -476,7 +560,7 @@ elif page == PAGES[4]:
     items = sorted(S.alerts, key=lambda a: (PRI_ORDER.index(a["Priority"]), -a["Time"].timestamp()))
     items = [a for a in items if (rf == "Everyone" or a["Resident"] == rf) and
              (show == "All" or (show == "Resolved") == (a["Status"] == "Resolved"))]
-    st.button("🚨 Report a safety event", on_click=go, args=(PAGES[1], "Safety event"), key="newsafe")
+    st.button("Report a safety event", on_click=go, args=(STAFF[1], "Safety event"), key="newsafe")
     if not items:
         st.success("No alerts here.")
     for a in items:
@@ -484,30 +568,19 @@ elif page == PAGES[4]:
         alert_actions(a, "p")
     st.caption("Do not rely on this prototype for emergencies. A real system needs tested local alarms, backup power and staffing procedures.")
 
-# ----------------------------- Resident screen -----------------------------
-elif page == PAGES[5]:
-    head("Resident screen preview", "What a resident might see on a wall or tablet display. Large type, few choices, no time pressure.")
-    who = st.selectbox("Preview for", names(), format_func=label)
-    r = res_by_name(who)
-    h = now().hour
-    with st.container(border=True):
-        st.markdown(f'<div class="big">{"Good morning" if h < 12 else "Good afternoon" if h < 17 else "Good evening"}, {esc(r["Name"].split()[0])}</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="big2">Today is {now():%A, %d %B}.</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="big2"><b>Your day</b><br>{esc(r["Routine"])}</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="big2"><b>Things you enjoy</b><br>{esc(r["Preferences"])}</div>', unsafe_allow_html=True)
-        if st.button("🙋 I would like some help", type="primary", use_container_width=True):
-            add_alert(who, "Resident asked for help", f"Room {r['Room']}", "Attention", "Help button pressed on the resident screen (demo).")
-            st.success("Your care team has been told. Someone will come to you.")
-
 # ----------------------------- Devices and reports -----------------------------
-elif page == PAGES[6]:
+elif page == STAFF[5]:
     head("Devices and reports", "Device status, recent sensor events and simple summaries.")
     t1, t2, t3 = st.tabs(["Devices", "Event log", "Reports"])
     with t1:
         d = pd.DataFrame(S.devices)
         d["Status"] = d["Online"].map({True: "🟢 Online", False: "🔴 Offline"})
         st.dataframe(d.drop(columns="Online"), hide_index=True, use_container_width=True)
-        with st.expander("➕ Register a device"):
+        st.markdown("**Resident wearables (simulated)**")
+        st.dataframe(pd.DataFrame([{"Resident": n, "Battery": f"{wearable(n)['battery']}%", "Last sync": f"{wearable(n)['sync']} min ago",
+                                    "Heart rate now": f"{wearable(n)['hr'][now().hour]} bpm", "Steps today": f"{sum(wearable(n)['steps'][:now().hour + 1]):,}"}
+                                   for n in names()]), hide_index=True, use_container_width=True)
+        with st.expander("Register a device"):
             with st.form("dev", clear_on_submit=True):
                 c1, c2 = st.columns(2)
                 did = c1.text_input("Device ID *", value=f"DEV-{len(S.devices) + 1:03d}")
